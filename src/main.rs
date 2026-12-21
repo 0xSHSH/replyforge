@@ -1,89 +1,168 @@
 mod search;
 mod services;
-use argon2::{password_hash::{PasswordHash,PasswordHasher,PasswordVerifier,SaltString},Argon2};
-use axum::{extract::{Path,DefaultBodyLimit},http::{HeaderMap,StatusCode,Method},response::{Html,IntoResponse},routing::{get,post},Json,Router};
-use rusqlite::{Connection,params};
-use serde_json::{json,Value};
-use std::{env,time::Duration};
+use argon2::{
+    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    Argon2,
+};
+use axum::{
+    extract::{DefaultBodyLimit, Path},
+    http::{HeaderMap, Method, StatusCode},
+    response::{Html, IntoResponse},
+    routing::{get, post},
+    Json, Router,
+};
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+use std::{env, time::Duration};
 use tower_http::cors::CorsLayer;
 use uuid::Uuid;
 
-type Error=(StatusCode,&'static str);
-type Result<T>=std::result::Result<T,Error>;
-const BAD:Error=(StatusCode::BAD_REQUEST,"Check your inputs.");
-const AUTH:Error=(StatusCode::UNAUTHORIZED,"Please sign in again.");
-const NOT_FOUND:Error=(StatusCode::NOT_FOUND,"Assistant not found.");
-const INTERNAL:Error=(StatusCode::INTERNAL_SERVER_ERROR,"Could not complete request.");
-fn id()->String{Uuid::new_v4().simple().to_string()}
-fn open()->Result<Connection>{
-    let db=Connection::open(env::var("DATABASE_PATH").unwrap_or_else(|_|"replyforge.sqlite".into())).map_err(|_|INTERNAL)?;
-    db.busy_timeout(Duration::from_secs(3)).map_err(|_|INTERNAL)?;
-    db.pragma_update(None,"foreign_keys",true).map_err(|_|INTERNAL)?;
+type Error = (StatusCode, &'static str);
+type Result<T> = std::result::Result<T, Error>;
+const BAD: Error = (StatusCode::BAD_REQUEST, "Check your inputs.");
+const AUTH: Error = (StatusCode::UNAUTHORIZED, "Please sign in again.");
+const NOT_FOUND: Error = (StatusCode::NOT_FOUND, "Assistant not found.");
+const INTERNAL: Error = (
+    StatusCode::INTERNAL_SERVER_ERROR,
+    "Could not complete request.",
+);
+fn id() -> String {
+    Uuid::new_v4().simple().to_string()
+}
+fn open() -> Result<Connection> {
+    let db =
+        Connection::open(env::var("DATABASE_PATH").unwrap_or_else(|_| "replyforge.sqlite".into()))
+            .map_err(|_| INTERNAL)?;
+    db.busy_timeout(Duration::from_secs(3))
+        .map_err(|_| INTERNAL)?;
+    db.pragma_update(None, "foreign_keys", true)
+        .map_err(|_| INTERNAL)?;
     Ok(db)
 }
-async fn sql<T:Send+'static>(run:impl FnOnce(&mut Connection)->Result<T>+Send+'static)->Result<T>{
-    tokio::task::spawn_blocking(move||run(&mut open()?)).await.map_err(|_|INTERNAL)?
+async fn sql<T: Send + 'static>(
+    run: impl FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(move || run(&mut open()?))
+        .await
+        .map_err(|_| INTERNAL)?
 }
-fn field(data:&Value,key:&str,max:usize)->Result<String>{
-    let v=data[key].as_str().unwrap_or("").trim();
-    if v.is_empty()||v.len()>max{return Err(BAD)}
+fn field(data: &Value, key: &str, max: usize) -> Result<String> {
+    let v = data[key].as_str().unwrap_or("").trim();
+    if v.is_empty() || v.len() > max {
+        return Err(BAD);
+    }
     Ok(v.into())
 }
-fn email(data:&Value)->Result<String>{
-    let value=field(data,"email",254)?.to_lowercase();
-    let (user,domain)=value.split_once('@').ok_or(BAD)?;
-    if user.is_empty()||!domain.contains('.')||domain.contains('@')||value.contains(char::is_whitespace){return Err(BAD)}
+fn email(data: &Value) -> Result<String> {
+    let value = field(data, "email", 254)?.to_lowercase();
+    let (user, domain) = value.split_once('@').ok_or(BAD)?;
+    if user.is_empty()
+        || !domain.contains('.')
+        || domain.contains('@')
+        || value.contains(char::is_whitespace)
+    {
+        return Err(BAD);
+    }
     Ok(value)
 }
-fn token(headers:&HeaderMap)->Result<String>{
-    headers.get("authorization").and_then(|h|h.to_str().ok()).and_then(|s|s.strip_prefix("Bearer ")).map(str::to_owned).ok_or(AUTH)
+fn token(headers: &HeaderMap) -> Result<String> {
+    headers
+        .get("authorization")
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .map(str::to_owned)
+        .ok_or(AUTH)
 }
-fn owner(db:&Connection,key:&str)->Result<String>{
-    db.query_row("SELECT owner FROM sessions WHERE token=? AND expires>unixepoch()",[key],|r|r.get(0)).map_err(|_|AUTH)
+fn owner(db: &Connection, key: &str) -> Result<String> {
+    db.query_row(
+        "SELECT owner FROM sessions WHERE token=? AND expires>unixepoch()",
+        [key],
+        |r| r.get(0),
+    )
+    .map_err(|_| AUTH)
 }
-fn check(db:&Connection,key:&str,bot:&str)->Result<()>{
-    let user=owner(db,key)?;
-    db.query_row("SELECT 1 FROM bots WHERE id=? AND owner=?",params![bot,user],|_|Ok(())).map_err(|_|NOT_FOUND)
+fn check(db: &Connection, key: &str, bot: &str) -> Result<()> {
+    let user = owner(db, key)?;
+    db.query_row(
+        "SELECT 1 FROM bots WHERE id=? AND owner=?",
+        params![bot, user],
+        |_| Ok(()),
+    )
+    .map_err(|_| NOT_FOUND)
 }
-static WORK:tokio::sync::Semaphore=tokio::sync::Semaphore::const_new(4);
-async fn auth(Path(action):Path<String>,Json(data):Json<Value>)->Result<Json<Value>>{
-    let _permit=WORK.try_acquire().map_err(|_|(StatusCode::TOO_MANY_REQUESTS,"Try again shortly."))?;
-    let user=email(&data)?;
-    let pass=field(&data,"password",256)?;
-    if pass.len()<10{return Err((StatusCode::BAD_REQUEST,"Use a password with at least 10 characters."))}
-    sql(move|db|{
-        match action.as_str(){
-            "signup"=>{
-                let salt=SaltString::generate(&mut rand_core::OsRng);
-                let hash=Argon2::default().hash_password(pass.as_bytes(),&salt).map_err(|_|INTERNAL)?.to_string();
-                db.execute("INSERT INTO users VALUES(?,?)",params![user,hash]).map_err(|_|(StatusCode::CONFLICT,"Account exists. Try signing in."))?;
+static WORK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+async fn auth(Path(action): Path<String>, Json(data): Json<Value>) -> Result<Json<Value>> {
+    let _permit = WORK
+        .try_acquire()
+        .map_err(|_| (StatusCode::TOO_MANY_REQUESTS, "Try again shortly."))?;
+    let user = email(&data)?;
+    let pass = field(&data, "password", 256)?;
+    if pass.len() < 10 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Use a password with at least 10 characters.",
+        ));
+    }
+    sql(move |db| {
+        match action.as_str() {
+            "signup" => {
+                let salt = SaltString::generate(&mut rand_core::OsRng);
+                let hash = Argon2::default()
+                    .hash_password(pass.as_bytes(), &salt)
+                    .map_err(|_| INTERNAL)?
+                    .to_string();
+                db.execute("INSERT INTO users VALUES(?,?)", params![user, hash])
+                    .map_err(|_| (StatusCode::CONFLICT, "Account exists. Try signing in."))?;
             }
-            "login"=>{
-                let invalid=(StatusCode::UNAUTHORIZED,"Invalid email or password.");
-                let hash:String=db.query_row("SELECT hash FROM users WHERE email=?",[&user],|r|r.get(0)).map_err(|_|invalid)?;
-                Argon2::default().verify_password(pass.as_bytes(),&PasswordHash::new(&hash).map_err(|_|invalid)?).map_err(|_|invalid)?;
+            "login" => {
+                let invalid = (StatusCode::UNAUTHORIZED, "Invalid email or password.");
+                let hash: String = db
+                    .query_row("SELECT hash FROM users WHERE email=?", [&user], |r| {
+                        r.get(0)
+                    })
+                    .map_err(|_| invalid)?;
+                Argon2::default()
+                    .verify_password(
+                        pass.as_bytes(),
+                        &PasswordHash::new(&hash).map_err(|_| invalid)?,
+                    )
+                    .map_err(|_| invalid)?;
             }
-            _=>return Err(BAD)
+            _ => return Err(BAD),
         }
-        let key=id();
-        db.execute("DELETE FROM sessions WHERE expires<=unixepoch()",[]).map_err(|_|INTERNAL)?;
-        db.execute("INSERT INTO sessions VALUES(?,?,unixepoch()+604800)",params![key,user]).map_err(|_|INTERNAL)?;
+        let key = id();
+        db.execute("DELETE FROM sessions WHERE expires<=unixepoch()", [])
+            .map_err(|_| INTERNAL)?;
+        db.execute(
+            "INSERT INTO sessions VALUES(?,?,unixepoch()+604800)",
+            params![key, user],
+        )
+        .map_err(|_| INTERNAL)?;
         Ok(Json(json!({"token":key})))
-    }).await
+    })
+    .await
 }
-fn collect(db:&Connection,query:&str,param:&str)->Result<Vec<Value>>{
-    let mut st=db.prepare(query).map_err(|_|INTERNAL)?;
-    let items=st.query_map([param],|r|r.get::<_,String>(0)).map_err(|_|INTERNAL)?;
-    items.map(|item|serde_json::from_str(&item.map_err(|_|INTERNAL)?).map_err(|_|INTERNAL)).collect()
+fn collect(db: &Connection, query: &str, param: &str) -> Result<Vec<Value>> {
+    let mut st = db.prepare(query).map_err(|_| INTERNAL)?;
+    let items = st
+        .query_map([param], |r| r.get::<_, String>(0))
+        .map_err(|_| INTERNAL)?;
+    items
+        .map(|item| serde_json::from_str(&item.map_err(|_| INTERNAL)?).map_err(|_| INTERNAL))
+        .collect()
 }
-async fn admin(headers:HeaderMap,Path(action):Path<String>,Json(mut data):Json<Value>)->Result<Json<Value>>{
-    let key=token(&headers)?;
-    let bot=data["bot"].as_str().unwrap_or("").to_owned();
-    if action=="import" {
-        let (k,b)=(key.clone(),bot.clone());
-        sql(move|db|check(db,&k,&b)).await?;
-        let url=field(&data,"url",2048)?;
-        data["text"]=Value::String(services::page(&url).await?);
+async fn admin(
+    headers: HeaderMap,
+    Path(action): Path<String>,
+    Json(mut data): Json<Value>,
+) -> Result<Json<Value>> {
+    let key = token(&headers)?;
+    let bot = data["bot"].as_str().unwrap_or("").to_owned();
+    if action == "import" {
+        let (k, b) = (key.clone(), bot.clone());
+        sql(move |db| check(db, &k, &b)).await?;
+        let url = field(&data, "url", 2048)?;
+        data["text"] = Value::String(services::page(&url).await?);
     }
     sql(move|db|{
         let user=owner(db,&key)?;
@@ -125,60 +204,124 @@ async fn admin(headers:HeaderMap,Path(action):Path<String>,Json(mut data):Json<V
         Ok(Json(json!({"ok":true})))
     }).await
 }
-fn config(db:&Connection,bot:&str)->Result<Value>{
+fn config(db: &Connection, bot: &str) -> Result<Value> {
     collect(db,"SELECT json_object('name',name,'welcome',welcome,'color',color,'prompts',prompts,'persona',persona) FROM bots WHERE id=?",bot)?.pop().ok_or(NOT_FOUND)
 }
-async fn public(Path((bot,action)):Path<(String,String)>,Json(data):Json<Value>)->Result<Json<Value>>{
-    let b=bot.clone();
-    let mut cfg=sql(move|db|config(db,&b)).await?;
-    if action=="config"{
+async fn public(
+    Path((bot, action)): Path<(String, String)>,
+    Json(data): Json<Value>,
+) -> Result<Json<Value>> {
+    let b = bot.clone();
+    let mut cfg = sql(move |db| config(db, &b)).await?;
+    if action == "config" {
         cfg.as_object_mut().unwrap().remove("persona");
-        return Ok(Json(cfg))
+        return Ok(Json(cfg));
     }
-    let info=match action.as_str(){
-        "chat"=>{
-            let q=field(&data,"message",2000)?;
-            let b=bot.clone();
-            let query=q.clone();
-            let found=sql(move|db|{
-                let mut st=db.prepare("SELECT title,body FROM docs WHERE bot=? ORDER BY rowid").map_err(|_|INTERNAL)?;
-                let docs=st.query_map([b],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|_|INTERNAL)?.collect::<rusqlite::Result<Vec<(String,String)>>>().map_err(|_|INTERNAL)?;
-                Ok(search::best(&query,&docs))
-            }).await?;
-            match found{
-                Some((title,line,score))=>{
-                    let answer=services::answer(&q,&line,cfg["persona"].as_str().unwrap_or("")).await;
+    let info = match action.as_str() {
+        "chat" => {
+            let q = field(&data, "message", 2000)?;
+            let b = bot.clone();
+            let query = q.clone();
+            let found = sql(move |db| {
+                let mut st = db
+                    .prepare("SELECT title,body FROM docs WHERE bot=? ORDER BY rowid")
+                    .map_err(|_| INTERNAL)?;
+                let docs = st
+                    .query_map([b], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .map_err(|_| INTERNAL)?
+                    .collect::<rusqlite::Result<Vec<(String, String)>>>()
+                    .map_err(|_| INTERNAL)?;
+                Ok(search::best(&query, &docs))
+            })
+            .await?;
+            match found {
+                Some((title, line, score)) => {
+                    let answer =
+                        services::answer(&q, &line, cfg["persona"].as_str().unwrap_or("")).await;
                     json!({"question":q,"answer":answer.unwrap_or(line),"source":title,"match":score})
                 }
-                None=>json!({"question":q,"answer":"I couldn't find that in the knowledge base. Leave your email for follow-up.","match":0})
+                None => {
+                    json!({"question":q,"answer":"I couldn't find that in the knowledge base. Leave your email for follow-up.","match":0})
+                }
             }
         }
-        "lead"|"booking"=>json!({"email":email(&data)?,"note":field(&data,"note",500)?}),
-        _=>return Err(BAD)
+        "lead" | "booking" => json!({"email":email(&data)?,"note":field(&data,"note",500)?}),
+        _ => return Err(BAD),
     };
-    let response=info.clone();
-    sql(move|db|{
-        let n:i64=db.query_row("SELECT count(*) FROM events WHERE bot=? AND created>unixepoch()-60",[&bot],|r|r.get(0)).map_err(|_|INTERNAL)?;
-        if n>=60{return Err((StatusCode::TOO_MANY_REQUESTS,"Busy. Retry in one minute."))}
-        db.execute("INSERT INTO events(id,bot,kind,info) VALUES(?,?,?,?)",params![id(),bot,action,info.to_string()]).map_err(|_|INTERNAL)?;
+    let response = info.clone();
+    sql(move |db| {
+        let n: i64 = db
+            .query_row(
+                "SELECT count(*) FROM events WHERE bot=? AND created>unixepoch()-60",
+                [&bot],
+                |r| r.get(0),
+            )
+            .map_err(|_| INTERNAL)?;
+        if n >= 60 {
+            return Err((StatusCode::TOO_MANY_REQUESTS, "Busy. Retry in one minute."));
+        }
+        db.execute(
+            "INSERT INTO events(id,bot,kind,info) VALUES(?,?,?,?)",
+            params![id(), bot, action, info.to_string()],
+        )
+        .map_err(|_| INTERNAL)?;
         Ok(Json(response))
-    }).await
+    })
+    .await
 }
 #[tokio::main]
-async fn main(){
-    open().expect("database").execute_batch(include_str!("schema.sql")).expect("schema");
-    let cors=CorsLayer::permissive().allow_methods([Method::POST]);
-    let app=Router::new()
-      .route("/api/public/{bot}/{action}",post(public).layer(cors))
-      .route("/api/auth/{action}",post(auth))
-      .route("/api/admin/{action}",post(admin))
-      .route("/api/health",get(||async{Json(json!({"status":"ok"}))}))
-      .route("/",get(||async{Html(include_str!("../web/index.html"))}))
-      .route("/app.js",get(||async{([("content-type","text/javascript")],include_str!("../web/app.js")).into_response()}))
-      .route("/widget.js",get(||async{([("content-type","text/javascript")],include_str!("../web/widget.js")).into_response()}))
-      .route("/app.css",get(||async{([("content-type","text/css")],include_str!("../web/app.css")).into_response()}))
-      .layer(DefaultBodyLimit::max(256*1024));
-    let addr=env::var("BIND").unwrap_or_else(|_|"127.0.0.1:8000".into());
+async fn main() {
+    open()
+        .expect("database")
+        .execute_batch(include_str!("schema.sql"))
+        .expect("schema");
+    let cors = CorsLayer::permissive().allow_methods([Method::POST]);
+    let app = Router::new()
+        .route("/api/public/{bot}/{action}", post(public).layer(cors))
+        .route("/api/auth/{action}", post(auth))
+        .route("/api/admin/{action}", post(admin))
+        .route(
+            "/api/health",
+            get(|| async { Json(json!({"status":"ok"})) }),
+        )
+        .route(
+            "/",
+            get(|| async { Html(include_str!("../web/index.html")) }),
+        )
+        .route(
+            "/app.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript")],
+                    include_str!("../web/app.js"),
+                )
+                    .into_response()
+            }),
+        )
+        .route(
+            "/widget.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript")],
+                    include_str!("../web/widget.js"),
+                )
+                    .into_response()
+            }),
+        )
+        .route(
+            "/app.css",
+            get(|| async {
+                (
+                    [("content-type", "text/css")],
+                    include_str!("../web/app.css"),
+                )
+                    .into_response()
+            }),
+        )
+        .layer(DefaultBodyLimit::max(256 * 1024));
+    let addr = env::var("BIND").unwrap_or_else(|_| "127.0.0.1:8000".into());
     println!("ReplyForge at http://{addr}");
-    axum::serve(tokio::net::TcpListener::bind(addr).await.unwrap(),app).await.unwrap();
+    axum::serve(tokio::net::TcpListener::bind(addr).await.unwrap(), app)
+        .await
+        .unwrap();
 }
