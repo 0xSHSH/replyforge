@@ -192,12 +192,19 @@ async fn admin(
                 if !color.starts_with('#')||color.len()!=7||!color[1..].chars().all(|c|c.is_ascii_hexdigit()){return Err(BAD)}
                 db.execute("UPDATE bots SET name=?,welcome=?,color=?,persona=?,prompts=? WHERE id=?",params![field(&data,"name",60)?,field(&data,"welcome",500)?,color,field(&data,"persona",500)?,field(&data,"prompts",500)?,bot]).map_err(|_|INTERNAL)?;
             }
-            "import"|"train"=>{
+            "import"|"train"|"resolve"=>{
+                let tx=db.transaction().map_err(|_|INTERNAL)?;
+                let db=&tx;
                 let title=field(&data,"title",160)?;
                 let body=field(&data,"text",100000)?;
                 let count:i64=db.query_row("SELECT count(*) FROM docs WHERE bot=?",[&bot],|r|r.get(0)).map_err(|_|INTERNAL)?;
                 if count>=50{return Err((StatusCode::CONFLICT,"Remove a source first. Limit is 50."))}
                 db.execute("INSERT INTO docs VALUES(?,?,?,?)",params![id(),bot,title,body]).map_err(|_|INTERNAL)?;
+                if action=="resolve" {
+                    let changed=db.execute("UPDATE events SET info=json_set(info,'$.resolved',1) WHERE id=? AND bot=? AND kind='chat' AND json_extract(info,'$.match')=0 AND json_extract(info,'$.resolved') IS NULL",params![field(&data,"id",40)?,bot]).map_err(|_|INTERNAL)?;
+                    if changed==0{return Err(NOT_FOUND)}
+                }
+                tx.commit().map_err(|_|INTERNAL)?;
             }
             "edit"=>{
                 let changed=db.execute("UPDATE docs SET title=?,body=? WHERE id=? AND bot=?",params![field(&data,"title",160)?,field(&data,"text",100000)?,field(&data,"id",40)?,bot]).map_err(|_|INTERNAL)?;

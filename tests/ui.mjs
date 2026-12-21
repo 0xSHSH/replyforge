@@ -52,6 +52,18 @@ try {
   await p.screenshot({ path: "studio.png" });
   await p.setViewportSize({ width: 390, height: 850 });
   await p.screenshot({ path: "mobile.png" });
+  await p.locator('[data-do^="answer:"]').first().click();
+  await p.fill("#modal [name=title]", "Gifts");
+  await p.fill("#modal textarea", "Gift wrapping is available for free.");
+  await p.click("#modal .primary");
+  await p.getByText("No gaps logged").waitFor();
+  await click("tab:2");
+  await p.fill("#chat input", "Is gift wrapping available?");
+  await p.click("#chat button");
+  await p
+    .getByText(/Gift wrapping is available for free/)
+    .first()
+    .waitFor();
   console.log("Browser checks passed");
 } catch (e) {
   console.log((await p.locator("body").innerText()).slice(-800));

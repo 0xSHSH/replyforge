@@ -182,21 +182,22 @@ function train(question = "") {
 }
 function item(e) {
   const d = e.info;
-  return `<div class="item"><div class="row"><small>${new Date(e.time * 1000).toLocaleString()}</small><span class="tag ${d.match === 0 ? "gap" : ""}">${e.kind === "chat" ? (d.match ? d.match + "% overlap" : "Needs answer") : e.kind === "booking" ? "Booking request" : "Lead"}</span></div>
+  return `<div class="item"><div class="row"><small>${new Date(e.time * 1000).toLocaleString()}</small><span class="tag ${d.match === 0 ? "gap" : ""}">${e.kind === "chat" ? (d.match ? d.match + "% overlap" : d.resolved ? "Source added" : "Needs answer") : e.kind === "booking" ? "Booking request" : "Lead"}</span></div>
  <h3>${esc(d.question || d.email)}</h3><p>${esc(d.answer || d.note)}</p>
- ${d.source ? "<small>" + esc(d.source) + "</small>" : d.match === 0 ? btn("Add answer", "answer:" + e.id) : btn("Remove", "dismiss:" + e.id)}</div>`;
+ ${d.source ? "<small>" + esc(d.source) + "</small>" : d.resolved ? "" : d.match === 0 ? btn("Add answer", "answer:" + e.id) : btn("Remove", "dismiss:" + e.id)}</div>`;
 }
 function render() {
   const { config: c, events, docs } = state;
   const chats = events.filter((e) => e.kind === "chat"),
     contacts = events.filter((e) => e.kind !== "chat"),
-    gaps = chats.filter((e) => !e.info.match);
+    missing = chats.filter((e) => !e.info.match),
+    gaps = missing.filter((e) => !e.info.resolved);
   const metrics = [
     ["Questions", chats.length],
     [
       "Matched",
       chats.length
-        ? Math.round(100 * (1 - gaps.length / chats.length)) + "%"
+        ? Math.round(100 * (1 - missing.length / chats.length)) + "%"
         : "—",
     ],
     ["Needs answers", gaps.length],
@@ -207,7 +208,7 @@ function render() {
     "<p>Nothing here yet. Try a conversation in the playground.</p>";
   const list = (rows) => rows.map(item).join("") || empty;
   const views = [
-    `<article class="banner"><div class="orbit"><i>✳</i></div><h2>${esc(c.name)}</h2><p>${docs.length} knowledge sources · ${gaps.length} unanswered questions</p>${btn("Test assistant →", "tab:2")}</article>
+    `<article class="banner"><div class="orbit"><i>✳</i></div><h2>${esc(c.name)}</h2><p>${docs.length} knowledge source${docs.length === 1 ? "" : "s"} · ${gaps.length} unanswered question${gaps.length === 1 ? "" : "s"}</p>${btn("Test assistant →", "tab:2")}</article>
  <div class="grid stats">${metrics.map(([key, n]) => `<article><small>${key}</small><strong>${n}</strong></article>`).join("")}</div>
  <div class="grid"><article><div class="row"><h2>Latest questions</h2>${btn("View inbox", "tab:3")}</div>${list(chats.slice(0, 3))}</article>
  <article><h2>Knowledge gaps</h2><p>Turn unanswered questions into new sources.</p>${gaps.length ? list(gaps.slice(0, 3)) : '<span class="tag">No gaps logged</span>'}</article></div><small>Metrics cover the latest 500 events, including playground tests.</small>`,
@@ -326,15 +327,35 @@ document.onclick = async (e) => {
         },
       );
     }
-    if (a === "answer")
-      train(state.events.find((r) => r.id === x).info.question);
+    if (a === "answer") {
+      const question = state.events.find((r) => r.id === x).info.question;
+      modal(
+        "Answer a knowledge gap",
+        "<p>" +
+          esc(question) +
+          "</p>" +
+          input("Public source title", "title") +
+          area(
+            "Complete answer including the topic · omit customer details",
+            "text",
+          ),
+        async (data) => {
+          await admin("resolve", { ...data, id: x });
+          await show(0);
+        },
+        "Save answer",
+      );
+    }
     if (a === "ask") await send(state.config.prompts.split("|")[+x]);
     if (a === "gaps") {
       const on = target.textContent === "Needs answers";
       target.textContent = on ? "All questions" : "Needs answers";
       $("#results").innerHTML =
         state.events
-          .filter((r) => r.kind === "chat" && (!on || !r.info.match))
+          .filter(
+            (r) =>
+              r.kind === "chat" && (!on || (!r.info.match && !r.info.resolved)),
+          )
           .map(item)
           .join("") || "<p>No questions.</p>";
       $("#filter").oninput({ target: $("#filter") });
