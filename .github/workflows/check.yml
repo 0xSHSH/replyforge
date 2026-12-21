@@ -19,6 +19,31 @@ jobs:
           node tests/api.mjs
           npm install --no-save --no-package-lock playwright@1.56.1
           node tests/ui.mjs
-      - if: always()
-        run: |
-          for f in studio.png widget.png mobile.png; do if test -s "$f"; then echo "START_IMAGE $f"; base64 -w 2000 "$f"; echo END_IMAGE; fi; done
+          node tests/embed.mjs
+      - uses: actions/upload-artifact@v6
+        with:
+          name: browser-screens
+          path: "*.png"
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
+      - run: |
+          cargo build --locked --release
+          strip target/release/replyforge
+          ./target/release/replyforge &
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/api/health
+          node tests/api.mjs
+          tar -czf replyforge-linux-x86_64.tar.gz -C target/release replyforge
+          sha256sum replyforge-linux-x86_64.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: replyforge-linux-x86_64
+          path: |
+            replyforge-linux-x86_64.tar.gz
+            SHA256SUMS

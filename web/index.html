@@ -1,19 +1,67 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ReplyForge · Support studio</title><link rel="stylesheet" href="/app.css">
-</head><body>
-<div id="auth">
-<aside><h1><i>✳</i> ReplyForge</h1><div><small>SUPPORT STUDIO</small><h2>Answers built from<br>your own words.</h2><p>Bring your help docs, test the replies and see what customers still need.</p></div><div class="pattern"></div></aside>
-<form id="signin"><h1>Welcome back</h1><p>Sign in to your support workspace.</p>
-<label>Email<input type="email" name="email" required autocomplete="email"></label>
-<label>Password<input type="password" minlength="10" maxlength="256" required name="password" placeholder="At least 10 characters"></label>
-<button class="primary">Sign in</button><button type="button" id="switch">Create an account</button></form>
-</div>
-<div id="studio" hidden>
-<aside><h1><i>✳</i> ReplyForge</h1>
-<div class="bot"><select aria-label="Active assistant" id="bots"></select><button aria-label="New assistant" data-do="new">＋</button></div>
-<nav></nav><button data-do="logout">Sign out</button></aside>
-<main><header><div><small id="crumb"></small><h1 id="title"></h1></div><button class="primary" data-do="train">＋ Add source</button></header><section></section></main>
-</div>
-<dialog><form id="modal"></form></dialog><div id="toast" role="status"></div>
-<script src="/app.js"></script></body></html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>ReplyForge · Support studio</title>
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <div id="auth">
+      <aside>
+        <h1><i>✳</i> ReplyForge</h1>
+        <div>
+          <small>SUPPORT STUDIO</small>
+          <h2>Answers built from<br />your own words.</h2>
+          <p>
+            Bring your help docs, test the replies and see what customers still
+            need.
+          </p>
+        </div>
+        <div class="pattern"></div>
+      </aside>
+      <form id="signin">
+        <h1>Welcome back</h1>
+        <p>Sign in to your support workspace.</p>
+        <label
+          >Email<input type="email" name="email" required autocomplete="email"
+        /></label>
+        <label
+          >Password<input
+            type="password"
+            minlength="10"
+            maxlength="256"
+            required
+            name="password"
+            placeholder="At least 10 characters"
+        /></label>
+        <button class="primary">Sign in</button
+        ><button type="button" id="switch">Create an account</button>
+      </form>
+    </div>
+    <div id="studio" hidden>
+      <aside>
+        <h1><i>✳</i> ReplyForge</h1>
+        <div class="bot">
+          <select aria-label="Active assistant" id="bots"></select
+          ><button aria-label="New assistant" data-do="new">＋</button>
+        </div>
+        <nav></nav>
+        <button data-do="logout">Sign out</button>
+      </aside>
+      <main>
+        <header>
+          <div>
+            <small id="crumb"></small>
+            <h1 id="title"></h1>
+          </div>
+          <button class="primary" data-do="train">＋ Add source</button>
+        </header>
+        <section></section>
+      </main>
+    </div>
+    <dialog><form id="modal"></form></dialog>
+    <div id="toast" role="status"></div>
+    <script src="/app.js"></script>
+  </body>
+</html>

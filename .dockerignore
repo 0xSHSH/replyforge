@@ -1,0 +1,5 @@
+target
+.env*
+.git
+*.sqlite*
+node_modules

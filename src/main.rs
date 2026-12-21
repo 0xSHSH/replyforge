@@ -106,6 +106,9 @@ async fn auth(Path(action): Path<String>, Json(data): Json<Value>) -> Result<Jso
     sql(move |db| {
         match action.as_str() {
             "signup" => {
+                if env::var("ALLOW_SIGNUP").as_deref() == Ok("false") {
+                    return Err((StatusCode::FORBIDDEN, "Registration is closed."));
+                }
                 let salt = SaltString::generate(&mut rand_core::OsRng);
                 let hash = Argon2::default()
                     .hash_password(pass.as_bytes(), &salt)
@@ -196,6 +199,10 @@ async fn admin(
                 if count>=50{return Err((StatusCode::CONFLICT,"Remove a source first. Limit is 50."))}
                 db.execute("INSERT INTO docs VALUES(?,?,?,?)",params![id(),bot,title,body]).map_err(|_|INTERNAL)?;
             }
+            "edit"=>{
+                let changed=db.execute("UPDATE docs SET title=?,body=? WHERE id=? AND bot=?",params![field(&data,"title",160)?,field(&data,"text",100000)?,field(&data,"id",40)?,bot]).map_err(|_|INTERNAL)?;
+                if changed==0{return Err(NOT_FOUND)}
+            }
             "remove"=>{db.execute("DELETE FROM docs WHERE id=? AND bot=?",params![field(&data,"id",40)?,bot]).map_err(|_|INTERNAL)?;}
             "dismiss"=>{db.execute("DELETE FROM events WHERE id=? AND bot=?",params![field(&data,"id",40)?,bot]).map_err(|_|INTERNAL)?;}
             "delete"=>{db.execute("DELETE FROM bots WHERE id=?",[bot]).map_err(|_|INTERNAL)?;}
@@ -217,6 +224,24 @@ async fn public(
         cfg.as_object_mut().unwrap().remove("persona");
         return Ok(Json(cfg));
     }
+    // Atomically reserve capacity before retrieval or metered provider calls.
+    let b = bot.clone();
+    sql(move |db| {
+        let changed = db
+            .execute(
+                "INSERT INTO usage_window VALUES(?,unixepoch()/60,1)
+                 ON CONFLICT(bot) DO UPDATE SET minute=excluded.minute,
+                 requests=CASE WHEN minute=excluded.minute THEN requests+1 ELSE 1 END
+                 WHERE minute<>excluded.minute OR requests<60",
+                [b],
+            )
+            .map_err(|_| INTERNAL)?;
+        if changed == 0 {
+            return Err((StatusCode::TOO_MANY_REQUESTS, "Busy. Retry in one minute."));
+        }
+        Ok(())
+    })
+    .await?;
     let info = match action.as_str() {
         "chat" => {
             let q = field(&data, "message", 2000)?;
@@ -250,16 +275,6 @@ async fn public(
     };
     let response = info.clone();
     sql(move |db| {
-        let n: i64 = db
-            .query_row(
-                "SELECT count(*) FROM events WHERE bot=? AND created>unixepoch()-60",
-                [&bot],
-                |r| r.get(0),
-            )
-            .map_err(|_| INTERNAL)?;
-        if n >= 60 {
-            return Err((StatusCode::TOO_MANY_REQUESTS, "Busy. Retry in one minute."));
-        }
         db.execute(
             "INSERT INTO events(id,bot,kind,info) VALUES(?,?,?,?)",
             params![id(), bot, action, info.to_string()],
