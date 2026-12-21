@@ -7,7 +7,7 @@ const FAILED: Error = (
     axum::http::StatusCode::BAD_GATEWAY,
     "Page unavailable. Paste text instead.",
 );
-fn client() -> Client {
+pub fn client() -> Client {
     Client::builder()
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())

@@ -1,0 +1,19 @@
+name: Local model smoke test
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  inference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked
+      - run: |
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama:0.6.8
+          curl -fsS --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:11434
+          docker exec ollama ollama pull smollm2:135m
+          docker exec ollama ollama pull all-minilm
+          node tests/ollama.mjs

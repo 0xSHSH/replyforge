@@ -1,3 +1,4 @@
+mod vector;
 mod search;
 mod services;
 use argon2::{
@@ -254,7 +255,7 @@ async fn public(
             let q = field(&data, "message", 2000)?;
             let b = bot.clone();
             let query = q.clone();
-            let found = sql(move |db| {
+            let (mut found,docs) = sql(move |db| {
                 let mut st = db
                     .prepare("SELECT title,body FROM docs WHERE bot=? ORDER BY rowid")
                     .map_err(|_| INTERNAL)?;
@@ -263,14 +264,16 @@ async fn public(
                     .map_err(|_| INTERNAL)?
                     .collect::<rusqlite::Result<Vec<(String, String)>>>()
                     .map_err(|_| INTERNAL)?;
-                Ok(search::best(&query, &docs))
+                Ok((search::best(&query, &docs),docs))
             })
             .await?;
+            let semantic=found.is_none();
+            if semantic{found=vector::nearest(&bot,&q,&docs).await;}
             match found {
                 Some((title, line, score)) => {
                     let answer =
                         services::answer(&q, &line, cfg["persona"].as_str().unwrap_or("")).await;
-                    json!({"question":q,"answer":answer.unwrap_or(line),"source":title,"match":score})
+                    json!({"question":q,"generated":answer.is_some(),"answer":answer.unwrap_or(line),"source":title,"match":score,"semantic":semantic})
                 }
                 None => {
                     json!({"question":q,"answer":"I couldn't find that in the knowledge base. Leave your email for follow-up.","match":0})
