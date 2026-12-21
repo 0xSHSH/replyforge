@@ -10,7 +10,7 @@ const server = spawn("./target/debug/replyforge", [], {
     BIND: "127.0.0.1:8234",
     DATABASE_PATH: "inference.sqlite",
     LLM_URL: url + "chat/completions",
-    LLM_MODEL: "smollm2:135m",
+    LLM_MODEL: "qwen2.5:0.5b",
     EMBED_URL: url + "embeddings",
     EMBED_MODEL: "all-minilm",
     EMBED_THRESHOLD: "0.2",
@@ -48,6 +48,7 @@ try {
   });
   console.log(result);
   assert.ok(result.semantic && result.generated && result.source === "Help");
+  assert.match(result.answer, /\bred\b/i);
 } finally {
   server.kill();
 }

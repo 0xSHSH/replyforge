@@ -1,8 +1,8 @@
-mod channels;
 mod account;
-mod vector;
+mod channels;
 mod search;
 mod services;
+mod vector;
 use argon2::{
     password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Argon2,
@@ -168,7 +168,7 @@ async fn admin(
         let (k, b) = (key.clone(), bot.clone());
         sql(move |db| check(db, &k, &b)).await?;
         let url = field(&data, "url", 2048)?;
-        data["text"] = Value::String(services::page(&url,data["crawl"]=="on").await?);
+        data["text"] = Value::String(services::page(&url, data["crawl"] == "on").await?);
     }
     sql(move|db|{
         let user=owner(db,&key)?;
@@ -228,16 +228,21 @@ async fn public(
     Path((bot, action)): Path<(String, String)>,
     Json(data): Json<Value>,
 ) -> Result<Json<Value>> {
-    respond(bot,action,data,"web").await
+    respond(bot, action, data, "web").await
 }
-async fn respond(bot:String,action:String,data:Value,channel:&'static str)->Result<Json<Value>>{
+async fn respond(
+    bot: String,
+    action: String,
+    data: Value,
+    channel: &'static str,
+) -> Result<Json<Value>> {
     let b = bot.clone();
     let mut cfg = sql(move |db| config(db, &b)).await?;
     if action == "config" {
         cfg.as_object_mut().unwrap().remove("persona");
         return Ok(Json(cfg));
     }
-    let charge=action=="chat";
+    let charge = action == "chat";
     // Atomically reserve capacity before retrieval or metered provider calls.
     let b = bot.clone();
     sql(move |db| {
@@ -253,7 +258,9 @@ async fn respond(bot:String,action:String,data:Value,channel:&'static str)->Resu
         if changed == 0 {
             return Err((StatusCode::TOO_MANY_REQUESTS, "Busy. Retry in one minute."));
         }
-        if charge{account::reserve(db,&b,channel)?;}
+        if charge {
+            account::reserve(db, &b, channel)?;
+        }
         Ok(())
     })
     .await?;
@@ -262,7 +269,7 @@ async fn respond(bot:String,action:String,data:Value,channel:&'static str)->Resu
             let q = field(&data, "message", 2000)?;
             let b = bot.clone();
             let query = q.clone();
-            let (mut found,docs) = sql(move |db| {
+            let (mut found, docs) = sql(move |db| {
                 let mut st = db
                     .prepare("SELECT title,body FROM docs WHERE bot=? ORDER BY rowid")
                     .map_err(|_| INTERNAL)?;
@@ -271,11 +278,13 @@ async fn respond(bot:String,action:String,data:Value,channel:&'static str)->Resu
                     .map_err(|_| INTERNAL)?
                     .collect::<rusqlite::Result<Vec<(String, String)>>>()
                     .map_err(|_| INTERNAL)?;
-                Ok((search::best(&query, &docs),docs))
+                Ok((search::best(&query, &docs), docs))
             })
             .await?;
-            let semantic=found.is_none();
-            if semantic{found=vector::nearest(&bot,&q,&docs).await;}
+            let semantic = found.is_none();
+            if semantic {
+                found = vector::nearest(&bot, &q, &docs).await;
+            }
             match found {
                 Some((title, line, score)) => {
                     let answer =
@@ -290,7 +299,7 @@ async fn respond(bot:String,action:String,data:Value,channel:&'static str)->Resu
         "lead" | "booking" => json!({"email":email(&data)?,"note":field(&data,"note",500)?}),
         _ => return Err(BAD),
     };
-    info["channel"]=json!(channel);
+    info["channel"] = json!(channel);
     let response = info.clone();
     sql(move |db| {
         db.execute(
@@ -298,7 +307,7 @@ async fn respond(bot:String,action:String,data:Value,channel:&'static str)->Resu
             params![id(), bot, action, info.to_string()],
         )
         .map_err(|_| INTERNAL)?;
-        channels::notify(&bot,&action,&info);
+        channels::notify(&bot, &action, &info);
         Ok(Json(response))
     })
     .await
