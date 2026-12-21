@@ -3,3 +3,7 @@
 .env
 *.log
 node_modules/
+
+/studio.png
+/mobile.png
+/widget.png
