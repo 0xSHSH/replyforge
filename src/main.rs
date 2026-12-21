@@ -1,3 +1,4 @@
+mod account;
 mod vector;
 mod search;
 mod services;
@@ -226,12 +227,16 @@ async fn public(
     Path((bot, action)): Path<(String, String)>,
     Json(data): Json<Value>,
 ) -> Result<Json<Value>> {
+    respond(bot,action,data,"web").await
+}
+async fn respond(bot:String,action:String,data:Value,channel:&'static str)->Result<Json<Value>>{
     let b = bot.clone();
     let mut cfg = sql(move |db| config(db, &b)).await?;
     if action == "config" {
         cfg.as_object_mut().unwrap().remove("persona");
         return Ok(Json(cfg));
     }
+    let charge=action=="chat";
     // Atomically reserve capacity before retrieval or metered provider calls.
     let b = bot.clone();
     sql(move |db| {
@@ -241,16 +246,17 @@ async fn public(
                  ON CONFLICT(bot) DO UPDATE SET minute=excluded.minute,
                  requests=CASE WHEN minute=excluded.minute THEN requests+1 ELSE 1 END
                  WHERE minute<>excluded.minute OR requests<60",
-                [b],
+                [&b],
             )
             .map_err(|_| INTERNAL)?;
         if changed == 0 {
             return Err((StatusCode::TOO_MANY_REQUESTS, "Busy. Retry in one minute."));
         }
+        if charge{account::reserve(db,&b,channel)?;}
         Ok(())
     })
     .await?;
-    let info = match action.as_str() {
+    let mut info = match action.as_str() {
         "chat" => {
             let q = field(&data, "message", 2000)?;
             let b = bot.clone();
@@ -283,6 +289,7 @@ async fn public(
         "lead" | "booking" => json!({"email":email(&data)?,"note":field(&data,"note",500)?}),
         _ => return Err(BAD),
     };
+    info["channel"]=json!(channel);
     let response = info.clone();
     sql(move |db| {
         db.execute(
@@ -302,6 +309,9 @@ async fn main() {
         .expect("schema");
     let cors = CorsLayer::permissive().allow_methods([Method::POST]);
     let app = Router::new()
+        .route("/api/providers", get(account::config))
+        .route("/api/google", post(account::google))
+        .route("/api/billing/{action}", post(account::billing))
         .route("/api/public/{bot}/{action}", post(public).layer(cors))
         .route("/api/auth/{action}", post(auth))
         .route("/api/admin/{action}", post(admin))
