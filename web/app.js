@@ -19,6 +19,7 @@ const tabs = [
   "Contacts",
   "Appearance",
   "Install",
+  "Plans",
 ];
 const icons = [
   "M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z",
@@ -28,6 +29,7 @@ const icons = [
   "M6 8A6 6 0 1 1 18 8A6 6 0 1 1 6 8M2 22Q12 7 22 22",
   "M3 6H21M3 12H21M3 18H21M9 3V9M15 9V15M7 15V21",
   "M8 6L2 12L8 18M16 6L22 12L16 18M14 3L10 21",
+  "M2 5H22V19H2ZM2 10H22M6 15H10",
 ];
 let token = sessionStorage.token,
   bot,
@@ -161,7 +163,8 @@ function train(question = "") {
     const kind = $("#kind").value;
     $("#source").innerHTML =
       kind === "Website"
-        ? input("HTTPS page on an allowed domain", "url", "", "url")
+        ? input("HTTPS page on an allowed domain", "url", "", "url") +
+          '<label><input type="checkbox" name="crawl" style="width:auto"> Follow same-site links (up to 10 pages)</label>'
         : (kind === "File"
             ? '<input type="file" accept=".md,.txt,.csv" id="file">'
             : "") +
@@ -182,7 +185,7 @@ function train(question = "") {
 }
 function item(e) {
   const d = e.info;
-  return `<div class="item"><div class="row"><small>${new Date(e.time * 1000).toLocaleString()}</small><span class="tag ${d.match === 0 ? "gap" : ""}">${e.kind === "chat" ? (d.match ? d.match + "% overlap" : d.resolved ? "Source added" : "Needs answer") : e.kind === "booking" ? "Booking request" : "Lead"}</span></div>
+  return `<div class="item"><div class="row"><small>${new Date(e.time * 1000).toLocaleString()}</small><span class="tag ${d.match === 0 ? "gap" : ""}">${e.kind === "chat" ? (d.match ? d.match + (d.semantic ? "% similarity" : "% overlap") : d.resolved ? "Source added" : "Needs answer") : e.kind === "booking" ? "Booking request" : "Lead"}</span></div>
  <h3>${esc(d.question || d.email)}</h3><p>${esc(d.answer || d.note)}</p>
  ${d.source ? "<small>" + esc(d.source) + "</small>" : d.resolved ? "" : d.match === 0 ? btn("Add answer", "answer:" + e.id) : btn("Remove", "dismiss:" + e.id)}</div>`;
 }
@@ -225,7 +228,9 @@ function render() {
     `<article><h2>Assistant settings</h2><form id="settings">${input("Name", "name", c.name)}${input("Welcome message", "welcome", c.welcome)}${input("Accent color", "color", c.color, "color")}${input("Quick questions · separate with |", "prompts", c.prompts)}${area("AI instructions · requires a model", "persona", c.persona)}<button class="primary">Save changes</button></form></article><article>${btn("Delete assistant", "delete", "danger")}</article>`,
     `<article><h2>Embed on your site</h2><p>Paste before the closing body tag. Use an accessible HTTPS server for external visitors.</p><pre>${esc(snippet)}</pre>${btn("Copy snippet", "copy", "primary")} ${btn("Preview widget", "preview")}</article>`,
   ];
-  $("section").innerHTML = views[tab];
+  $("section").innerHTML =
+    views[tab] ?? "<article id='plans'>Loading plans…</article>";
+  if (tab === 7) plans().catch((e) => tell(e.message));
   if ($("#filter"))
     $("#filter").oninput = (e) =>
       document
@@ -297,7 +302,7 @@ async function send(q) {
     const d = await api("public/" + bot + "/chat", { message: q });
     m.insertAdjacentHTML(
       "beforeend",
-      `<div class="msg">${esc(d.answer)}<small>${esc(d.source || "No match")} · ${d.match}% overlap</small></div>`,
+      `<div class="msg">${esc(d.answer)}<small>${esc(d.source || "No match")} · ${d.match}% ${d.semantic ? "similarity" : "overlap"}</small></div>`,
     );
   } catch (err) {
     tell(err.message);
@@ -314,6 +319,17 @@ document.onclick = async (e) => {
     if (a === "tab") await show(+x);
     if (a === "new") newBot();
     if (a === "close") $("dialog").close();
+    if (a === "pay") {
+      const [provider, plan] = x.split("-");
+      const { url } = await api("billing/checkout", { provider, plan });
+      location.assign(url);
+      return;
+    }
+    if (a === "verify") {
+      await api("billing/verify", { ref: x });
+      await plans();
+      tell("Payment verified");
+    }
     if (a === "train") train();
     if (a === "edit") {
       const d = state.docs.find((d) => d.id === x);
@@ -415,3 +431,90 @@ document.onclick = async (e) => {
   }
 };
 if (token) start().catch((err) => tell(err.message));
+async function plans() {
+  const el = $("#plans");
+  const status = await api("billing/status");
+  if (!status.enabled) {
+    el.innerHTML =
+      "<h2>Self-hosted workspace</h2><p>Billing is disabled. Monthly plan limits are off.</p>";
+    return;
+  }
+  el.innerHTML =
+    "<h2>Current plan · " +
+    esc(status.tier) +
+    "</h2><p>One-time checkout for 30 days. Return here to verify your payment. Changing tiers immediately applies the selected tier to your remaining time.</p>" +
+    [
+      [
+        "starter",
+        "Starter",
+        "2,000 messages per assistant each month · Web, Telegram and WhatsApp",
+        "₹499",
+      ],
+      [
+        "pro",
+        "Pro",
+        "10,000 messages per assistant each month · All channels",
+        "₹1,199",
+      ],
+    ]
+      .map(
+        ([id, title, detail, price]) =>
+          `<div class="item"><h3>${title}</h3><p>${detail}</p>${status.razorpay ? btn("Razorpay · " + price, "pay:razorpay-" + id, "primary") : ""} ${status.dodo ? btn("View Dodo checkout", "pay:dodo-" + id) : ""}</div>`,
+      )
+      .join("") +
+    status.pending
+      .map(
+        (o) =>
+          `<p>${esc(o.provider)} · ${esc(o.plan)} · ${esc(o.ref.slice(-6))} ${btn("Verify payment", "verify:" + o.ref)}</p>`,
+      )
+      .join("");
+}
+async function oauth() {
+  const params = new URLSearchParams(location.search);
+  const code = params.get("code");
+  if (code && params.has("state")) {
+    history.replaceState(null, "", "/");
+    const { state, verifier } = sessionStorage;
+    sessionStorage.removeItem("state");
+    sessionStorage.removeItem("verifier");
+    if (!state || params.get("state") !== state || !verifier)
+      throw Error("Invalid sign-in state. Try again.");
+    token = sessionStorage.token = (
+      await api("google", { code, verifier })
+    ).token;
+    await start();
+    return;
+  }
+  const config = await (await fetch("/api/providers")).json();
+  if (!config.google || config.origin !== location.origin) return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Continue with Google";
+  $("#signin").append(button);
+  button.onclick = async () => {
+    const state = (sessionStorage.state = crypto.randomUUID());
+    const verifier = (sessionStorage.verifier =
+      crypto.randomUUID() + crypto.randomUUID());
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(verifier),
+    );
+    const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
+      .replaceAll("+", "-")
+      .replaceAll("/", "_")
+      .replaceAll("=", "");
+    location.assign(
+      "https://accounts.google.com/o/oauth2/v2/auth?" +
+        new URLSearchParams({
+          client_id: config.client,
+          response_type: "code",
+          scope: "openid email",
+          redirect_uri: location.origin + "/",
+          state,
+          code_challenge: challenge,
+          code_challenge_method: "S256",
+        }),
+    );
+  };
+}
+if (!token) oauth().catch((e) => tell(e.message));

@@ -15,7 +15,24 @@ pub fn client() -> Client {
         .unwrap()
 }
 
-pub async fn page(input: &str) -> Result<String> {
+pub async fn page(input:&str, crawl:bool)->Result<String>{
+ let mut todo=std::collections::VecDeque::from([input.to_owned()]);
+ let mut seen=std::collections::HashSet::new();
+ let mut text=String::new();
+ while let Some(url)=todo.pop_front(){
+ if !seen.insert(url.clone()){continue}
+ let (body,links)=match fetch_page(&url).await{
+ Ok(value)=>value,Err(e) if seen.len()==1=>return Err(e),Err(_)=>continue
+ };
+ if text.len()+body.len()+1>100000{return Err((axum::http::StatusCode::BAD_REQUEST,"Import too large. Select a smaller section."))}
+ text.push_str(&body);
+ text.push('\n');
+ if !crawl||seen.len()>=10{break}
+ todo.extend(links);
+ }
+ Ok(text)
+}
+async fn fetch_page(input: &str) -> Result<(String,Vec<String>)> {
     let url = Url::parse(input).map_err(|_| BAD)?;
     let host = url.domain().ok_or(BAD)?;
     if url.scheme() != "https"
@@ -32,7 +49,7 @@ pub async fn page(input: &str) -> Result<String> {
             "Use an HTTPS domain listed in IMPORT_HOSTS, or paste text.",
         ));
     }
-    let mut response = client().get(url).send().await.map_err(|_| FAILED)?;
+    let mut response = client().get(url.clone()).send().await.map_err(|_| FAILED)?;
     if !response.status().is_success() {
         return Err(FAILED);
     }
@@ -45,11 +62,16 @@ pub async fn page(input: &str) -> Result<String> {
     }
     let html = scraper::Html::parse_document(&String::from_utf8_lossy(&bytes));
     let select = scraper::Selector::parse("p,li,h1,h2,h3,td").unwrap();
-    Ok(html
+    let links=html.select(&scraper::Selector::parse("a[href]").unwrap()).filter_map(|e|{
+        let mut link=url.join(e.value().attr("href")?).ok()?;
+        link.set_fragment(None);
+        (link.origin()==url.origin() && link.query().is_none() && link.as_str().len()<2048).then(||link.to_string())
+    }).take(100).collect();
+    Ok((html
         .select(&select)
         .map(|e| e.text().collect::<Vec<_>>().join(" "))
         .collect::<Vec<_>>()
-        .join("\n"))
+        .join("\n"),links))
 }
 
 pub async fn answer(question: &str, context: &str, persona: &str) -> Option<String> {

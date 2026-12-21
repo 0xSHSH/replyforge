@@ -1,3 +1,4 @@
+mod channels;
 mod account;
 mod vector;
 mod search;
@@ -167,7 +168,7 @@ async fn admin(
         let (k, b) = (key.clone(), bot.clone());
         sql(move |db| check(db, &k, &b)).await?;
         let url = field(&data, "url", 2048)?;
-        data["text"] = Value::String(services::page(&url).await?);
+        data["text"] = Value::String(services::page(&url,data["crawl"]=="on").await?);
     }
     sql(move|db|{
         let user=owner(db,&key)?;
@@ -297,6 +298,7 @@ async fn respond(bot:String,action:String,data:Value,channel:&'static str)->Resu
             params![id(), bot, action, info.to_string()],
         )
         .map_err(|_| INTERNAL)?;
+        channels::notify(&bot,&action,&info);
         Ok(Json(response))
     })
     .await
@@ -309,6 +311,8 @@ async fn main() {
         .expect("schema");
     let cors = CorsLayer::permissive().allow_methods([Method::POST]);
     let app = Router::new()
+        .route("/webhooks/telegram", post(channels::telegram))
+        .route("/webhooks/meta", get(channels::verify).post(channels::meta))
         .route("/api/providers", get(account::config))
         .route("/api/google", post(account::google))
         .route("/api/billing/{action}", post(account::billing))
