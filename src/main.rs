@@ -274,11 +274,11 @@ async fn respond(
                     .prepare("SELECT title,body FROM docs WHERE bot=? ORDER BY rowid")
                     .map_err(|_| INTERNAL)?;
                 let docs = st
-                    .query_map([b], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .query_map([&b], |r| Ok((r.get(0)?, r.get(1)?)))
                     .map_err(|_| INTERNAL)?
                     .collect::<rusqlite::Result<Vec<(String, String)>>>()
                     .map_err(|_| INTERNAL)?;
-                Ok((search::best(&query, &docs), docs))
+                Ok((search::lookup(&b, &query, &docs), docs))
             })
             .await?;
             let semantic = found.is_none();
