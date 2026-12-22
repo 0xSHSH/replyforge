@@ -110,16 +110,28 @@ async fn auth(Path(action): Path<String>, Json(data): Json<Value>) -> Result<Jso
     sql(move |db| {
         match action.as_str() {
             "signup" => {
-                if env::var("ALLOW_SIGNUP").as_deref() == Ok("false") {
-                    return Err((StatusCode::FORBIDDEN, "Registration is closed."));
+                let closed = env::var("ALLOW_SIGNUP").as_deref() == Ok("false");
+                let denied = (StatusCode::FORBIDDEN, "Registration is closed.");
+                if closed {
+                    let expected = env::var("SETUP_CODE").unwrap_or_default();
+                    if expected.len() < 32 || data["setup"].as_str() != Some(expected.as_str()) {
+                        return Err(denied);
+                    }
                 }
                 let salt = SaltString::generate(&mut rand_core::OsRng);
                 let hash = Argon2::default()
                     .hash_password(pass.as_bytes(), &salt)
                     .map_err(|_| INTERNAL)?
                     .to_string();
-                db.execute("INSERT INTO users VALUES(?,?)", params![user, hash])
+                let added = db
+                    .execute(
+                        "INSERT INTO users SELECT ?,? WHERE ? OR NOT EXISTS(SELECT 1 FROM users)",
+                        params![user, hash, !closed],
+                    )
                     .map_err(|_| (StatusCode::CONFLICT, "Account exists. Try signing in."))?;
+                if added == 0 {
+                    return Err(denied);
+                }
             }
             "login" => {
                 let invalid = (StatusCode::UNAUTHORIZED, "Invalid email or password.");

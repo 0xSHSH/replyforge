@@ -41,7 +41,7 @@ fn google_ready() -> bool {
 }
 pub async fn config() -> Json<Value> {
     Json(
-        json!({"google":google_ready(),"client":env::var("GOOGLE_CLIENT_ID").ok(),"origin":env::var("PUBLIC_BASE_URL").ok()}),
+        json!({"setup":var("ALLOW_SIGNUP").as_deref()==Ok("false") && var("SETUP_CODE").is_ok(),"google":google_ready(),"client":env::var("GOOGLE_CLIENT_ID").ok(),"origin":env::var("PUBLIC_BASE_URL").ok()}),
     )
 }
 pub async fn google(Json(data): Json<Value>) -> Result<Json<Value>> {

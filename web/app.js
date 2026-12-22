@@ -61,8 +61,17 @@ async function api(path, body = {}) {
   return res.json();
 }
 const admin = (path, body = {}) => api("admin/" + path, { bot, ...body });
+let needsSetup = false;
+function showSetup() {
+  const active = signup && needsSetup;
+  $("#setup").hidden = !active;
+  $("#setup input").disabled = !active;
+  $("#setup input").required = active;
+  if (!active) $("#setup input").value = "";
+}
 $("#switch").onclick = () => {
   signup = !signup;
+  showSetup();
   $("#signin h1").textContent = signup ? "Create account" : "Welcome back";
   $("#signin p").textContent = signup
     ? "Set up your support workspace."
@@ -486,6 +495,8 @@ async function oauth() {
     return;
   }
   const config = await (await fetch("/api/providers")).json();
+  needsSetup = config.setup;
+  showSetup();
   if (!config.google || config.origin !== location.origin) return;
   const button = document.createElement("button");
   button.type = "button";
