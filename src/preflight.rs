@@ -33,7 +33,10 @@ pub async fn run() {
         for name in ["DODO_PRODUCT_STARTER", "DODO_PRODUCT_PRO"] {
             if let Ok(id) = var(name) {
                 let url = format!("https://{mode}.dodopayments.com/products/{id}");
-                check(name, c.get(url).bearer_auth(&key), |v| v["product_id"] == id).await;
+                check(name, c.get(url).bearer_auth(&key), |v| {
+                    v["product_id"] == id
+                })
+                .await;
             }
         }
     }
