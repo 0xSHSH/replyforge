@@ -58,3 +58,11 @@ For operator alerts, configure a trusted HTTPS `NOTIFY_URL` and optional bearer 
 ## What CI covers
 
 `node tests/providers.mjs` starts a disposable debug server and a local provider fixture. It checks Google code exchange, session persistence, semantic matching, underpaid and duplicate payments, account isolation, both payment adapters, webhook verification, duplicate event handling and notification delivery. The fixture endpoint override is limited to debug builds and loopback. No external payment, identity or messaging account is exercised by these tests.
+
+## Railway deployment and verification
+
+1. Connect this private GitHub repo to a single Railway service using the checked-in Dockerfile and railway.toml. Attach a persistent volume at `/data` before storing any accounts. Confirm pricing and usage limits before provisioning. Leave BIND unset so the container uses Railway's assigned PORT.
+2. Start with billing disabled. Create the operator account over restricted access, then set `ALLOW_SIGNUP=false` and restart. Confirm the same account can still sign in. On a publicly reachable host, restrict registration at the proxy during initial setup. Verify `/api/health` over HTTPS.
+3. Set `PUBLIC_BASE_URL` to the exact HTTPS origin. Use the provider variables above in the service's protected settings. Keep secret values out of Git, issue trackers and chat. Establish the Telegram and Meta callbacks through the provider dashboards. Confirm the assistant ID before enabling any channel.
+4. To perform read-only provider checks, temporarily set `VERIFY_PROVIDERS=true`, restart and review the service logs for individual provider results. Remove the flag afterward. The checks use Razorpay plan-list access, Dodo product IDs, Telegram bot identity and webhook URL, and Meta resource ID access. Missing credentials are skipped. No provider response bodies, URLs or secrets are logged. A healthy web server does not imply that a provider verified successfully.
+5. Separately test Google sign-in, checkout in provider sandbox mode and incoming messages from authorized test accounts. Read access alone cannot establish delivery or payment capture. Keep real transactions and customer traffic disabled until you confirm the results.

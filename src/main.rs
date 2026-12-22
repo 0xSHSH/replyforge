@@ -1,5 +1,6 @@
 mod account;
 mod channels;
+mod preflight;
 mod search;
 mod services;
 mod vector;
@@ -318,6 +319,9 @@ async fn main() {
         .expect("database")
         .execute_batch(include_str!("schema.sql"))
         .expect("schema");
+    if env::var("VERIFY_PROVIDERS").as_deref() == Ok("true") {
+        tokio::spawn(preflight::run());
+    }
     let cors = CorsLayer::permissive().allow_methods([Method::POST]);
     let app = Router::new()
         .route("/webhooks/telegram", post(channels::telegram))
