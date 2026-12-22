@@ -53,3 +53,10 @@ jobs:
           path: |
             replyforge-linux-x86_64.tar.gz
             SHA256SUMS
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker build -t replyforge:test .
+      - run: bash tests/docker.sh
