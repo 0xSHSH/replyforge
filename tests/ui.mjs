@@ -64,6 +64,8 @@ try {
     .getByText(/Gift wrapping is available for free/)
     .first()
     .waitFor();
+  await click("tab:7");
+  await p.getByText("Self-hosted workspace").waitFor();
   console.log("Browser checks passed");
 } catch (e) {
   console.log((await p.locator("body").innerText()).slice(-800));

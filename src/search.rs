@@ -190,5 +190,6 @@ fn benchmark_lookup() {
     let elapsed = start.elapsed();
     assert_eq!(baseline, indexed);
     println!("300 queries / 1000 lines. Scan {scan:?}, indexed {elapsed:?}");
-    println!("Lookup speedup {:.2}x", scan.as_secs_f64() / elapsed.as_secs_f64());
+    let speedup = scan.as_secs_f64() / elapsed.as_secs_f64();
+    println!("Lookup speedup {speedup:.2}x");
 }

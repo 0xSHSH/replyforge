@@ -20,6 +20,9 @@ pub async fn page(input: &str, crawl: bool) -> Result<String> {
     let mut seen = std::collections::HashSet::new();
     let mut text = String::new();
     while let Some(url) = todo.pop_front() {
+        if seen.len() >= 10 {
+            break;
+        }
         if !seen.insert(url.clone()) {
             continue;
         }
@@ -36,7 +39,7 @@ pub async fn page(input: &str, crawl: bool) -> Result<String> {
         }
         text.push_str(&body);
         text.push('\n');
-        if !crawl || seen.len() >= 10 {
+        if !crawl {
             break;
         }
         todo.extend(links);
@@ -71,7 +74,11 @@ async fn fetch_page(input: &str) -> Result<(String, Vec<String>)> {
         }
         bytes.extend(chunk);
     }
-    let html = scraper::Html::parse_document(&String::from_utf8_lossy(&bytes));
+    Ok(extract(&url, &String::from_utf8_lossy(&bytes)))
+}
+
+fn extract(url: &Url, source: &str) -> (String, Vec<String>) {
+    let html = scraper::Html::parse_document(source);
     let select = scraper::Selector::parse("p,li,h1,h2,h3,td").unwrap();
     let links = html
         .select(&scraper::Selector::parse("a[href]").unwrap())
@@ -83,13 +90,13 @@ async fn fetch_page(input: &str) -> Result<(String, Vec<String>)> {
         })
         .take(100)
         .collect();
-    Ok((
+    (
         html.select(&select)
             .map(|e| e.text().collect::<Vec<_>>().join(" "))
             .collect::<Vec<_>>()
             .join("\n"),
         links,
-    ))
+    )
 }
 
 pub async fn answer(question: &str, context: &str, persona: &str) -> Option<String> {
@@ -125,4 +132,14 @@ pub async fn answer(question: &str, context: &str, persona: &str) -> Option<Stri
     } else {
         Some(text.to_string())
     }
+}
+
+#[test]
+fn filters_crawl_links() {
+    let base = Url::parse("https://docs.example.test/").unwrap();
+    let source = r#"<p>Support</p><a href="/help#info">Help</a>
+        <a href="//other.example.test/">Other</a><a href="/?q=1">Query</a>"#;
+    let (body, links) = extract(&base, source);
+    assert_eq!(body, "Support");
+    assert_eq!(links, ["https://docs.example.test/help"]);
 }

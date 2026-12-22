@@ -5,7 +5,7 @@
 
 **Turn your help pages into a support widget, then use unanswered questions to improve it.** ReplyForge runs as one Rust executable with a built-in dashboard, an embeddable JavaScript widget and a local SQLite database. It works without a model key.
 
-[Quick start](#quick-start) · [Try the demo](#try-the-demo) · [Install the widget](#install-the-widget) · [Configuration](#configuration) · [Checks](#checks)
+[Integration guide](docs/integrations.md) · [Quick start](#quick-start) · [Try the demo](#try-the-demo) · [Install the widget](#install-the-widget) · [Configuration](#configuration) · [Checks](#checks)
 
 ![ReplyForge studio showing latest questions, source matches and the knowledge gap queue](docs/studio.png)
 
@@ -61,12 +61,12 @@ Screenshots come from the automated Chrome demo with fictional data.
 
 - **Text** works best with one complete answer per line. Include the topic in each answer, such as “Returns require a receipt within 30 days.”
 - **File** reads plain text, Markdown or CSV locally into the editor. Check the content before saving. The file picker accepts up to 100,000 bytes.
-- **Website** extracts headings, list items, paragraphs and table cells from a single HTTPS page on an approved host. It skips redirects and refuses responses over 2 MB. For client-rendered pages, paste the visible text instead.
+- **Website** extracts headings, list items, paragraphs and table cells from an HTTPS page on an approved host. Enable **Follow same-site links** to visit up to ten URLs on the same origin. The importer skips linked query strings and combines the extracted text in a single source. It skips redirects and refuses responses over 2 MB. For client-rendered pages, paste the visible text instead.
 - **Knowledge** lets you search, edit or remove sources. Each assistant supports 50 sources of up to 100,000 bytes each. Only include information suitable for public visitors.
 
 ### How answers work
 
-The Rust matcher normalizes query terms, removes common English words and groups synonyms such as “refund” and “return”. It scans source lines and selects the highest overlap with the query. Below 45% it records a gap and invites the visitor to leave contact details. Overlap is the fraction of distinct search terms matched, **not a probability of correctness**.
+The Rust matcher normalizes query terms, removes common English words and groups synonyms such as “refund” and “return”. It scans source lines and selects the highest overlap with the query. Below 45% it tries optional [vector search](docs/integrations.md#local-models). If no source matches, it records a gap and invites the visitor to leave contact details. Overlap is the fraction of distinct search terms matched, **not a probability of correctness**.
 
 A match returns up to 1,600 characters of source text by default. With a model configured, the server sends the question, matching excerpt and assistant instructions to a chat completions endpoint. If that call fails or returns blank content, ReplyForge falls back to the source. Review generated responses for accuracy. No model call is made on a miss.
 
@@ -82,7 +82,7 @@ Replace the example host and ID. A localhost URL only works on the machine runni
 
 ## Configuration
 
-Set these variables in the server process. Cargo does not automatically load a .env file.
+See the [integration guide](docs/integrations.md) for Google login, embeddings, plan quotas, Razorpay, Dodo Payments, social channels and alerts. Set these variables in the server process. Cargo does not automatically load a .env file.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -124,12 +124,31 @@ node tests/api.mjs
 node tests/ui.mjs
 node tests/embed.mjs
 node tests/model.mjs
+node tests/providers.mjs
 ```
 
 The tests create sample accounts and local screenshots. Use a new test database for each run. The model test starts its own debug server on port 8123 and a local provider fixture. CI also runs the API suite against the optimized Linux executable.
 
+## Search benchmark
+
+In [this GitHub Actions run](https://github.com/0xSHSH/replyforge/actions/runs/50986329590), 300 synthetic product queries over 1,000 lines returned identical matches for both Rust implementations.
+
+| Retrieval method | Total time |
+|---|---:|
+| Full line scan | 181.54 ms |
+| Inverted index, including first build | 2.15 ms |
+
+The indexed lookup ran **84.29× faster** in that sample. The measurement excludes HTTP, SQLite, embeddings and model generation. It compares two Rust search implementations. It cannot establish an end-to-end speedup over the old Python application. The cache checks assistant ID and exact source content before reuse. Knowledge bases over 200,000 bytes use the original scan.
+
+To reproduce from the repository root, run the following on a machine with Rust installed.
+
+```sh
+rustc --edition 2021 -O --test src/search.rs -o target-search-test
+./target-search-test --ignored --nocapture
+```
+
 ## Migration scope
 
-ReplyForge is a Rust rewrite of the WebGPT support workflow. It starts with a new database. Recreate accounts and import reviewed public content. The previous Python database and Chroma indexes are incompatible. This version uses lexical retrieval and single-page import. Full-site crawling, vector embeddings, billing, OAuth, outbound notifications and social messaging integrations are outside this build. Booking requests need manual confirmation.
+ReplyForge is a Rust rewrite of the WebGPT support workflow. It starts with a new database. Recreate accounts and import reviewed public content. The previous Python database and Chroma indexes are incompatible. The Rust app supports bounded crawling, optional vector retrieval, OAuth, one-time plans and operator-configured messaging. It does not migrate legacy subscriptions or customer accounts. Booking requests require manual confirmation. Email delivery needs an external notification receiver. Third-party adapters have local contract tests and still need provider-side setup and sandbox validation.
 
 **ReplyForge by Shanmukh Sharma** · [MIT license](LICENSE)
